@@ -12,6 +12,9 @@ const PATH_MAP = {
   '/mailbox': '/html/mailbox',
   '/mailbox.html': '/html/mailbox',
   '/mailboxes.html': '/html/mailboxes',
+  // 登录页实际在 public/html/ 下，根路径别名需要显式映射
+  '/login': '/html/login.html',
+  '/login.html': '/html/login.html',
 };
 
 const PROTECTED = new Set([
@@ -35,10 +38,41 @@ const KNOWN_PATHS = new Set([
   '/templates/loading.html', '/templates/loading-inline.html', '/templates/toast.html',
 ]);
 
+/**
+ * 给静态资源响应补上 charset。
+ * Workers Static Assets 默认只返回 text/html、text/javascript 这类不带 charset 的
+ * Content-Type，浏览器会按 latin1 解码，中文页面就成了乱码。
+ * @param {Response} resp - 原始响应
+ * @returns {Response} 修正后的响应
+ */
+async function withCharset(resp) {
+  if (!resp || !resp.body) return resp;
+  const ct = (resp.headers.get('Content-Type') || '').toLowerCase();
+  if (!ct || ct.includes('charset')) return resp;
+
+  // 仅对文本类资源补 charset，二进制资源（图片/字体/压缩包）保持原样
+  const textTypes = [
+    'text/html', 'text/css', 'text/javascript', 'text/plain',
+    'application/javascript', 'application/json', 'image/svg+xml'
+  ];
+  const needsCharset = textTypes.some(t => ct.startsWith(t));
+  if (!needsCharset) return resp;
+
+  const headers = new Headers(resp.headers);
+  headers.set('Content-Type', `${resp.headers.get('Content-Type')}; charset=utf-8`);
+  return new Response(resp.body, {
+    status: resp.status,
+    statusText: resp.statusText,
+    headers
+  });
+}
+
 function serveAsset(c, targetPath) {
   if (!c.env.ASSETS?.fetch) return c.notFound();
-  if (targetPath) return c.env.ASSETS.fetch(new Request(new URL(targetPath, c.req.url), c.req.raw));
-  return c.env.ASSETS.fetch(c.req.raw);
+  const p = targetPath
+    ? c.env.ASSETS.fetch(new Request(new URL(targetPath, c.req.url), c.req.raw))
+    : c.env.ASSETS.fetch(c.req.raw);
+  return p.then(withCharset);
 }
 
 async function redirectIfLoggedIn(c, redirectTo) {
@@ -64,11 +98,22 @@ router.get('/', async (c) => {
       text.replace('<meta name="mail-domains" content="">', `<meta name="mail-domains" content="${domains.join(',')}">`),
       { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0' } }
     );
-  } catch (_) { return resp; }
+  } catch (_) { return withCharset(resp); }
 });
 
-router.get('/login', async (c) => redirectIfLoggedIn(c, '/'));
-router.get('/login.html', async (c) => redirectIfLoggedIn(c, '/'));
+/**
+ * 登录页：已登录则跳回首页，否则返回 public/html/login.html。
+ * 注意 login.html 实际位于 public/html/ 下，根路径需要显式指向，否则 404。
+ */
+async function serveLogin(c) {
+  const JWT_TOKEN = c.env.JWT_TOKEN || c.env.JWT_SECRET || '';
+  const payload = await resolveAuthPayload(c.req.raw, JWT_TOKEN);
+  if (payload) return c.redirect('/', 302);
+  return serveAsset(c, '/html/login.html');
+}
+
+router.get('/login', serveLogin);
+router.get('/login.html', serveLogin);
 
 router.get('*', async (c) => {
   const pathname = new URL(c.req.url).pathname;
