@@ -39,11 +39,15 @@ An open-source **temporary email service** built on Cloudflare Workers + D1 + R2
 | 💌 **Email Features** | Real-time receiving · Auto-refresh · Smart verification code extraction · HTML/plain text · Email forwarding |
 | ✉️ **Sending Support** | Multi-channel sending (Resend / SendFlare / Cyberpersons) · Automatic domain-based routing · Multi-domain keys · Batch sending · Sending history |
 | ⚡ **Tech Stack** | Cloudflare Workers · D1 Database · R2 Storage · Email Routing |
+| 🔑 **Header-free Retrieval** | `GET /api/latest?mailbox=xxx&key=xxx` — token in the URL, JSON / TXT output, one link to grab the newest email and its verification code |
+| 🧹 **Email Cleanup** | One-click clear-all in admin · retention-day Cron cleanup · D1 + R2 deleted together · chunked to avoid Worker CPU timeouts |
+| 🔒 **Security Hardening** | Admin token separated from read-only token · secrets stored as Cloudflare Secrets · write operations require the admin token |
 
 ## Version History
 
 | Version | Key Updates |
 |---------|-------------|
+| **V5.4.0** | `GET /api/latest` header-free retrieval (JSON/TXT, long-polling, `X-Verification-Code` header) · URL token auth (`?key=` plus 4 aliases, admin/read-only tiers) · cleanup API + Cron scheduled cleanup · admin cleanup card · sensitive vars moved to Secrets · fixed read-only token being able to clear mail via GET · unified JSON `charset=utf-8` |
 | **V5.3.3** | Verification codes are no longer taken from email addresses / links · Grouped formats (`458-291`, `12 34 56`) are extracted · Stale UI after an admin deletes a mailbox is fixed ([#75](https://github.com/idinging/freemail/pull/75) [#76](https://github.com/idinging/freemail/pull/76)) |
 | **V5.3.2** | Security fix: reject claiming an address already owned by another user · Atomic conditional insert prevents cross-user mailbox takeover ([issue #73](https://github.com/idinging/freemail/issues/73)) |
 | **V5.3.1** | New Cyberpersons (CyberPanel Email Delivery) sending channel · Three-tier routing (SendFlare → Resend → Cyberpersons) · Cyberpersons API adaptation (single-string recipient, independent from_name, message_id extraction) |
@@ -106,13 +110,47 @@ After starting, access the local URL output by Wrangler. Default admin account i
 | TEMP_MAIL_DB | D1 database binding | Yes |
 | MAIL_EML | R2 storage bucket binding | Yes |
 | MAIL_DOMAIN | Email domain(s), comma-separated for multiple | Yes |
-| ADMIN_PASSWORD | Admin password | Yes |
+| ADMIN_PASSWORD | Admin password (use a Secret) | Yes |
 | ADMIN_NAME | Admin username (default `admin`) | No |
-| JWT_TOKEN | JWT signing secret | Yes |
+| JWT_TOKEN | Admin token / JWT signing secret (use a Secret) | Yes |
+| LATEST_API_KEY | Read-only token for `GET /api/latest` only (use a Secret) | No |
+| GUEST_PASSWORD | Guest mode password | No |
+| SESSION_EXPIRE_DAYS | Session lifetime in days (default 7) | No |
+| MAIL_RETENTION_DAYS | Cron cleanup retention in days, `<=0` disables (default 7) | No |
+| AUTO_CLEAR_ALL | `1` = wipe all mail on every Cron run (default `0`) | No |
 | RESEND_API_KEY | Resend sending key, supports multi-domain config | No |
 | SENDFLARE_API_KEY | SendFlare sending key, same format as Resend | No |
 | CYBERPERSONS_API_KEY | Cyberpersons sending key, same format as Resend | No |
 | FORWARD_RULES | Email forwarding rules | No |
+
+> **Store sensitive variables as Secrets**, never in `wrangler.toml`:
+> ```bash
+> npx wrangler secret put JWT_TOKEN
+> npx wrangler secret put ADMIN_PASSWORD
+> npx wrangler secret put LATEST_API_KEY
+> ```
+> Copy `.dev.vars.example` to `.dev.vars` for local development.
+
+#### Header-free retrieval
+
+```bash
+# JSON (default) — token in the URL, no headers needed
+https://your.domain/api/latest?mailbox=a@your.domain&key=<LATEST_API_KEY>
+
+# Plain-text full email
+https://your.domain/api/latest?mailbox=a@your.domain&key=<LATEST_API_KEY>&format=txt
+
+# Verification code only
+https://your.domain/api/latest?mailbox=a@your.domain&key=<LATEST_API_KEY>&field=code
+```
+
+#### Scheduled cleanup
+
+`wrangler.toml` ships with `[triggers] crons = ["0 3 * * *"]`. The Worker's `scheduled()` runs daily:
+
+- Deletes mail older than `MAIL_RETENTION_DAYS`, together with the original EML in R2
+- Processes in chunks (200 rows per batch, 2,000 rows per run) and marks `truncated` for the next run, avoiding Worker CPU timeouts
+- The admin "Email Cleanup" card shows status and allows manual triggering
 
 <details>
 <summary><strong>RESEND_API_KEY / SENDFLARE_API_KEY / CYBERPERSONS_API_KEY Configuration Format</strong></summary>

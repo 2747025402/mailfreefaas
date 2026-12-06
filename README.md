@@ -36,6 +36,9 @@
 | 📧 **邮箱管理** | 随机生成临时邮箱 · 多域名支持 · 置顶/收藏 · 历史记录 · 邮箱搜索 |
 | 💌 **邮件功能** | 实时接收 · 自动刷新 · 验证码智能提取 · HTML/纯文本 · 邮件转发 |
 | ✉️ **发件支持** | 多渠道发件（Resend / SendFlare / Cyberpersons）· 按域名自动路由|
+| 🔑 **免请求头取信** | `GET /api/latest?mailbox=xxx&key=xxx`，令牌放 URL，支持 JSON / TXT，一条链接取最新邮件与验证码 |
+| 🧹 **邮件清理** | 后台一键清空 / 按保留天数定时清理（Cron）· D1 与 R2 同步删除 · 分批处理防超时 |
+| 🔒 **安全加固** | 超管令牌与只读令牌分离 · 敏感变量改用 Cloudflare Secret · 写操作强制超管 |
 | ⚡ **技术架构** | Cloudflare Workers · D1 数据库 · R2 存储 · Email Routing |
 
 
@@ -43,6 +46,7 @@
 
 | 版本 | 主要更新 |
 |------|----------|
+| **V5.4.0** | 新增 `GET /api/latest` 免请求头取信（JSON/TXT 双格式、长轮询、`X-Verification-Code` 响应头）· URL 令牌鉴权（`?key=` 等 5 种参数名，超管/只读双档）· 邮件清理接口与 Cron 定时清理 · 后台清理卡片 · 敏感变量转为 Secret · 修复只读令牌可经 GET 清空的后门 · 统一 JSON `charset=utf-8` |
 | **V5.3.3** | 修复验证码把邮箱地址/链接里的数字误判 · 支持分组写法验证码 · 修复邮箱被管理员删除后界面残留（[#75](https://github.com/idinging/freemail/pull/75) [#76](https://github.com/idinging/freemail/pull/76)） |
 | **V5.3.2** | 安全修复：禁止认领他人已占用的邮箱地址，堵住跨用户邮箱接管（[issue #73](https://github.com/idinging/freemail/issues/73)） |
 | **V5.3.1** | 新增 Cyberpersons（CyberPanel Email Delivery）发件渠道|
@@ -105,13 +109,47 @@ npx wrangler dev
 | TEMP_MAIL_DB | D1 数据库绑定 | 是 |
 | MAIL_EML | R2 存储桶绑定 | 是 |
 | MAIL_DOMAIN | 邮箱域名，多个用逗号分隔 | 是 |
-| ADMIN_PASSWORD | 严格管理员密码 | 是 |
+| ADMIN_PASSWORD | 严格管理员密码（建议 Secret） | 是 |
 | ADMIN_NAME | 严格管理员用户名（默认 `admin`） | 否 |
-| JWT_TOKEN | JWT 签名密钥 | 是 |
+| JWT_TOKEN | 超管令牌 / JWT 签名密钥（建议 Secret） | 是 |
+| LATEST_API_KEY | 只读令牌，仅用于 `GET /api/latest` 取信（建议 Secret） | 否 |
+| GUEST_PASSWORD | 访客模式密码 | 否 |
+| SESSION_EXPIRE_DAYS | 登录会话有效期（天，默认 7） | 否 |
+| MAIL_RETENTION_DAYS | 定时清理保留天数，`<=0` 关闭（默认 7） | 否 |
+| AUTO_CLEAR_ALL | `1` = 每轮 Cron 清空全部邮件（默认 `0`） | 否 |
 | RESEND_API_KEY | Resend 发件密钥，支持多域名配置 | 否 |
 | SENDFLARE_API_KEY | SendFlare 发件密钥，格式同 Resend | 否 |
 | CYBERPERSONS_API_KEY | Cyberpersons 发件密钥，格式同 Resend | 否 |
 | FORWARD_RULES | 邮件转发规则 | 否 |
+
+> **敏感变量请用 Secret 写入**，不要留在 `wrangler.toml`：
+> ```bash
+> npx wrangler secret put JWT_TOKEN
+> npx wrangler secret put ADMIN_PASSWORD
+> npx wrangler secret put LATEST_API_KEY
+> ```
+> `.dev.vars.example` 里有完整的本地开发模板，复制为 `.dev.vars` 后填写即可。
+
+#### 免请求头取信用法
+
+```bash
+# JSON（默认），令牌放 URL，无需任何请求头
+https://你的域名/api/latest?mailbox=a@你的域名&key=<LATEST_API_KEY>
+
+# TXT 纯文本整封
+https://你的域名/api/latest?mailbox=a@你的域名&key=<LATEST_API_KEY>&format=txt
+
+# 只取验证码
+https://你的域名/api/latest?mailbox=a@你的域名&key=<LATEST_API_KEY>&field=code
+```
+
+#### 定时清理
+
+`wrangler.toml` 已内置 `[triggers] crons = ["0 3 * * *"]`，Worker 的 `scheduled()` 每天执行一次：
+
+- 超过 `MAIL_RETENTION_DAYS` 天的邮件连同 R2 原始 EML 一起删除
+- 分批处理（每批 200 条，单次上限 2000 封），超出部分标记 `truncated` 下次续删，避免 Worker CPU 超时
+- 后台管理页「邮件清理」卡片可查看状态并手动触发
 
 <details>
 <summary><strong>RESEND_API_KEY / SENDFLARE_API_KEY / CYBERPERSONS_API_KEY 配置格式</strong></summary>

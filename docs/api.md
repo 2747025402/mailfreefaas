@@ -70,16 +70,29 @@ curl -H "X-Admin-Token: <JWT_TOKEN>" https://your.domain/api/domains
 | 令牌 | 环境变量 | 权限 |
 |------|----------|------|
 | 超管令牌 | `JWT_TOKEN`（别名 `JWT_SECRET`） | 等价 `__root__` 严格管理员，可读写、可清空 |
-| 只读令牌 | `LATEST_API_KEY`（别名 `API_READONLY_TOKEN`） | 仅 `GET`/`HEAD`，用于取信；删除、清空一律 403 |
+| 只读令牌 | `LATEST_API_KEY`（别名 `API_READONLY_TOKEN`） | 仅供读取：`/api/latest`、`/api/emails` 等 GET 接口；任何写操作一律 403 |
 
 > 只读令牌建议给第三方 / 手机快捷指令使用，泄露也只能读。
+
+**只读令牌的写操作限制（重要）：**
+
+- 非 `GET`/`HEAD` 方法（`POST`/`PUT`/`PATCH`/`DELETE`）一律 403
+- **`GET /api/clear` 也算写操作**，只读令牌调用返回 403 —— 清空即删除，不能因为方法是 GET 就放行
+- `POST /api/cleanup` 同样 403
+
+**超管令牌的 GET 清空保护：**
+
+- 用 `GET` 调用 `/api/clear` 时必须带 `confirm=1`，否则返回 401
+- 目的：防止链接被浏览器预取、爬虫或聊天软件预览误触发全量删除
+- `POST` / `DELETE` 方式调用不受此限制
 
 **允许 URL 令牌的路径（白名单，其余路径必须走请求头）：**
 
 | 方法 | 路径 |
 |------|------|
 | GET | `/api/latest`、`/api/emails`、`/api/email/:id`、`/api/email/:id/download`、`/api/mailboxes`、`/api/mailbox/info`、`/api/domains`、`/api/cleanup` |
-| POST/DELETE | `/api/emails`（清空单邮箱）、`/api/clear`、`/api/cleanup`、`/api/admin/cleanup` |
+| POST | `/api/cleanup`、`/api/admin/cleanup` |
+| POST/DELETE | `/api/emails`（清空单邮箱）、`/api/clear` |
 
 **示例：**
 
@@ -941,12 +954,41 @@ curl "https://your.domain/api/latest?mailbox=a@your.domain&key=<LATEST_API_KEY>&
 |------|------|------|------|
 | `mailbox` | string | 是 | 邮箱地址。别名：`address`、`email`、`to`（四者任选其一） |
 | `key` / `token` / `api_key` | string | 是 | 令牌；`LATEST_API_KEY`（只读）或 `JWT_TOKEN`（超管）。也可用 `Authorization` 头 |
-| `field` | string | 否 | 纯文本输出：`code` / `subject` / `preview` / `text` / `html`；`json` 表示仍返回 JSON |
+| `format` | string | 否 | 响应格式：`json`（默认）/ `txt`（纯文本整封）。别名 `type` |
+| `field` | string | 否 | 只返回单个字段：`code` / `subject` / `preview` / `text` / `html`；`json` 表示仍返回 JSON |
 | `body` | 0/1 | 否 | `1` 时从 R2 解析原始 EML，返回 `text` / `html` 正文 |
 | `mark_read` | 0/1 | 否 | `1` 时把这封标记为已读；默认**不**标记（轮询不会吃掉未读状态） |
 | `since_id` | number | 否 | 只返回 `id > since_id` 的邮件；没有更新的邮件时返回 `found: false` |
 | `wait` | number | 否 | 长轮询秒数，0–25。没有新邮件时挂起等待，有新邮件立即返回（默认 0） |
 | `empty` | number | 否 | `404` 表示没有邮件时返回 HTTP 404（默认 200 + `found:false`） |
+
+> `format=txt` 与 `field=xxx` 会强制读取 R2 正文；`field` 优先于 `format`（两者同时给时按 `field` 输出）。
+
+**响应头（所有成功响应都带，`format=txt` 时同样适用）：**
+
+| 响应头 | 说明 |
+|--------|------|
+| `X-Mailbox` | 查询的邮箱地址 |
+| `X-Verification-Code` | 提取到的验证码（无则为空） |
+| `X-Message-Id` | 邮件 ID |
+
+> 直接 `curl -I "…&format=txt"` 取 `X-Verification-Code` 比解析 body 更省事。
+> 含非 ASCII 字符的响应头会被自动剔除，避免 Workers 报头非法。
+
+**TXT 输出格式（`format=txt`）：**
+
+```
+Mailbox: a@your.domain
+From: noreply@example.com
+To: a@your.domain
+Subject: Your verification code
+Received: 2024-01-02 10:00:00
+Code: 654321
+
+正文内容…
+```
+
+> `format=txt` 模式下**错误也返回 `text/plain`**（不混 JSON），状态码依旧如实反映 401 / 403 / 400。
 
 **返回（JSON）：**
 
