@@ -1,0 +1,53 @@
+name = "mailfreefaas"
+# name = "mail-exhibit"
+main = "src/server.js"
+compatibility_date = "2024-01-01"
+keep_vars=true
+
+# D1 数据库绑定
+[[d1_databases]]
+binding = "TEMP_MAIL_DB"
+database_name = "mail_free_db" #你的d1数据库名称
+database_id = "07520fcf-07a9-4666-b5dc-d7ddf6ad6afb" # 你的database_id
+# 登录会话过期时间（单位：天，默认7天）
+# 环境变量
+[vars]
+# FORWARD_RULES="[{"prefix":"vip","email":"a@example.com"},{"prefix":"*","email":"example@qq.com"}]"
+ADMIN_NAME="yangsong"
+ADMIN_PASSWORD="Ys252819."
+GUEST_PASSWORD="guest"
+JWT_TOKEN="dfvhluhdaslufhvdv"
+JWT_TOKENGUEST_PASSWORD="dfsfsfxzcv"
+SESSION_EXPIRE_DAYS="365"
+MAIL_DOMAIN="wrmaill.top"
+RESEND_API_KEY="RESEND发件密钥"
+SENDFLARE_API_KEY="SENDFLARE发件密钥"
+CYBERPERSONS_API_KEY="CYBERPERSONS发件密钥"
+
+# ---- 免请求头取信（GET /api/latest?mailbox=xxx&key=xxx）----
+# 只读令牌：只能 GET，不能删除/清空。留空则只能使用 JWT_TOKEN 走 URL。
+# LATEST_API_KEY="lsk_换成你自己的只读令牌"
+# 定时清理：保留天数（<=0 关闭），AUTO_CLEAR_ALL=1 表示每轮全清
+MAIL_RETENTION_DAYS="7"
+AUTO_CLEAR_ALL="0"
+
+# 定时任务触发器（Cloudflare Cron）：每天 03:00 UTC 执行一次清理
+[triggers]
+crons = ["0 3 * * *"]
+
+
+# 静态资源目录（Workers + Assets）
+[assets]
+directory = "public"
+# 显式指定绑定名，确保在 Worker 中通过 env.ASSETS 可用
+binding = "ASSETS"
+
+
+# R2 存储桶绑定（用于保存完整 EML 内容）
+[[r2_buckets]]
+binding = "MAIL_EML"
+bucket_name = "mail-eml"
+
+# wrangler.toml (wrangler v3.88.0^) 日志服务
+# [observability.logs]
+# enabled = true
