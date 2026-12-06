@@ -91,7 +91,11 @@ router.get('/', async (c) => {
   if (payload?.role === 'mailbox') return c.redirect('/html/mailbox.html', 302);
   if (!c.env.ASSETS?.fetch) return c.redirect('/login.html', 302);
 
-  const resp = await c.env.ASSETS.fetch(c.req.raw);
+  // 必须显式指向 /index.html：
+  // html_handling="none" 后 Assets 不再把 / 自动解析成目录索引，
+  // 直接传原始 URL 会命中不到文件、返回空 body。
+  const assetsUrl = new URL('/index.html', c.req.url);
+  const resp = await c.env.ASSETS.fetch(new Request(assetsUrl, c.req.raw));
   try {
     const text = await resp.text();
     return new Response(

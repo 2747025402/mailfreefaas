@@ -38,16 +38,33 @@ crons = ["0 3 * * *"]
 directory = "public"
 # 显式指定绑定名，确保在 Worker 中通过 env.ASSETS 可用
 binding = "ASSETS"
-# 先经过 Worker 再查静态资源：
-#   1) 否则 Workers 会在 Worker 之前直接吐出 public/ 里的文件，
-#      导致 / 的中文补 charset、mail-domains 注入、权限守卫全部失效；
-#   2) 也让 static.js 里的 charset 兜底能真正生效。
-run_worker_first = true
+# 只让「需要 Worker 逻辑」的路径先过 Worker，其余静态资源由边缘直出。
+# 这样既保留 charset 修正 / mail-domains 注入 / 权限守卫，
+# 又不会让 CSS/JS/SVG 这些纯静态请求消耗 Worker 配额。
+#   走 Worker：/、登录页、受保护页、所有 /api/*
+#   边缘直出：/css/*、/js/*、/icons/*、/templates/* 等
+run_worker_first = [
+  "/",
+  "/login",
+  "/login.html",
+  "/admin",
+  "/admin.html",
+  "/mailbox",
+  "/mailbox.html",
+  "/mailboxes.html",
+  "/html/login.html",
+  "/html/admin.html",
+  "/html/mailbox.html",
+  "/html/mailboxes.html",
+  "/api/*"
+]
 # 关闭 Cloudflare 的自动 HTML 处理：
 #   默认行为会把 /foo.html 302 到 /foo，且找不到文件时会猜目录索引，
 #   导致 /login.html 这类路由永远进不了 Worker，直接 307 到 /html/login。
 #   设为 none 后路径原样交给 Worker，由 src/routes/static.js 的 PATH_MAP 决定。
 html_handling = "none"
+# 未匹配到文件时交回 Worker 处理 404（而非边缘直接吐默认错误页）
+not_found_handling = "none"
 
 
 # R2 存储桶绑定（用于保存完整 EML 内容）
