@@ -6,12 +6,15 @@
 import { Hono } from 'hono';
 import { resolveAuthPayload } from '../middleware/auth.js';
 
+// 目标路径必须写完整文件名（含 .html）。
+// html_handling="none" 后，Cloudflare Assets 不再自动补 .html 或猜目录索引，
+// 写成 /html/admin 会直接 404。这里全部显式指向 .html 文件。
 const PATH_MAP = {
-  '/admin': '/html/admin',
-  '/admin.html': '/html/admin',
-  '/mailbox': '/html/mailbox',
-  '/mailbox.html': '/html/mailbox',
-  '/mailboxes.html': '/html/mailboxes',
+  '/admin': '/html/admin.html',
+  '/admin.html': '/html/admin.html',
+  '/mailbox': '/html/mailbox.html',
+  '/mailbox.html': '/html/mailbox.html',
+  '/mailboxes.html': '/html/mailboxes.html',
   // 登录页实际在 public/html/ 下，根路径别名需要显式映射
   '/login': '/html/login.html',
   '/login.html': '/html/login.html',
@@ -75,6 +78,28 @@ function serveAsset(c, targetPath) {
   return p.then(withCharset);
 }
 
+/**
+ * 带 .html 兜底的静态资源读取。
+ * html_handling="none" 后 Assets 不再自动补后缀，若目标无扩展名则先原样请求，
+ * 404 时再补 .html 重试，避免裸路径（/html/admin）取不到文件。
+ * @param {object} c - Hono 上下文
+ * @param {string|null} targetPath - 目标路径
+ * @returns {Promise<Response>}
+ */
+async function serveAssetWithHtmlFallback(c, targetPath) {
+  if (!c.env.ASSETS?.fetch) return c.notFound();
+
+  const resp = await serveAsset(c, targetPath);
+  if (resp.status !== 404 || !targetPath) return resp;
+
+  const hasExt = /\.[a-z0-9]+$/i.test(targetPath);
+  const isRoot = targetPath === '/';
+  if (hasExt || isRoot) return resp;
+
+  const retried = await serveAsset(c, `${targetPath}.html`);
+  return retried.status === 404 ? resp : retried;
+}
+
 async function redirectIfLoggedIn(c, redirectTo) {
   const JWT_TOKEN = c.env.JWT_TOKEN || c.env.JWT_SECRET || '';
   const payload = await resolveAuthPayload(c.req.raw, JWT_TOKEN);
@@ -115,7 +140,6 @@ async function serveLogin(c) {
   if (payload) return c.redirect('/', 302);
   return serveAsset(c, '/html/login.html');
 }
-
 router.get('/login', serveLogin);
 router.get('/login.html', serveLogin);
 
@@ -149,7 +173,7 @@ router.get('*', async (c) => {
     }
   }
 
-  return serveAsset(c, PATH_MAP[pathname] || null);
+  return serveAssetWithHtmlFallback(c, PATH_MAP[pathname] || null);
 });
 
 export default router;
