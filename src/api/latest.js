@@ -46,6 +46,42 @@ function isTruthy(v) {
 }
 
 /**
+ * 统一错误输出：TXT 模式连报错也是纯文本，不混 JSON 进去。
+ * @param {string} message - 错误信息
+ * @param {number} status - HTTP 状态码
+ * @param {boolean} isTxt - 是否 TXT 模式
+ * @returns {Response}
+ */
+function latestError(message, status, isTxt) {
+  if (isTxt) {
+    return new Response(message, {
+      status,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+    });
+  }
+  return Response.json({ success: false, found: false, error: message }, { status });
+}
+
+/**
+ * 取信响应统一响应头：拿验证码 / 邮箱 / 邮件 ID 不用解析 body
+ * @param {object} email - 邮件对象
+ * @returns {object} headers
+ */
+function latestHeaders(email) {
+  const h = {
+    'Cache-Control': 'no-store',
+    'X-Mailbox': String(email?.mailbox || ''),
+    'X-Verification-Code': String(email?.code || ''),
+    'X-Message-Id': String(email?.id || '')
+  };
+  // 响应头只允许 ASCII，中文主题等一律剔除
+  for (const k of Object.keys(h)) {
+    if (!/^[\x20-\x7E]*$/.test(h[k])) delete h[k];
+  }
+  return h;
+}
+
+/**
  * 处理 /api/latest
  * @param {Request} request - HTTP 请求
  * @param {object} db - D1 连接
@@ -66,15 +102,18 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
     || url.searchParams.get('to')
     || '';
   const mailbox = normalizeEmailAddress(rawMailbox);
+
+  // 先按请求参数判断输出模式，错误响应才能保持同格式
+  const field = String(url.searchParams.get('field') || url.searchParams.get('output') || '').toLowerCase();
+  const format = String(url.searchParams.get('format') || url.searchParams.get('type') || 'json').toLowerCase();
+  const wantTxt = ['txt', 'text', 'plain', 'raw'].includes(format);
+  const isTxt = wantTxt || (field && field !== 'json');
+
   if (!mailbox) {
-    return errorResponse('缺少 mailbox 参数，示例：/api/latest?mailbox=a@b.com&key=你的令牌', 400);
+    return latestError('缺少 mailbox 参数，示例：/api/latest?mailbox=a@b.com&key=你的令牌', 400, isTxt);
   }
 
   const markRead = isTruthy(url.searchParams.get('mark_read'));
-  const field = String(url.searchParams.get('field') || url.searchParams.get('output') || '').toLowerCase();
-  // 响应格式：json（默认）/ txt（纯文本整封）
-  const format = String(url.searchParams.get('format') || url.searchParams.get('type') || 'json').toLowerCase();
-  const wantTxt = ['txt', 'text', 'plain', 'raw'].includes(format);
   const wantBody = isTruthy(url.searchParams.get('body'))
     || ['text', 'html'].includes(field)
     || wantTxt;
@@ -83,27 +122,25 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
   const waitSec = Math.max(0, Math.min(MAX_WAIT_SECONDS, parseInt(url.searchParams.get('wait') || '0', 10) || 0));
 
   if (field && !FIELD_VALUES.has(field)) {
-    return errorResponse(`field 仅支持：${[...FIELD_VALUES].join(' / ')}`, 400);
+    return latestError(`field 仅支持：${[...FIELD_VALUES].join(' / ')}`, 400, isTxt);
   }
 
   // 演示模式：没有真实邮件
   if (options.mockOnly) {
     const payload = { success: true, found: false, mailbox, total: 0, email: null, note: '演示模式无真实邮件' };
-    if (field === 'json') return Response.json(payload);
-    if (field || wantTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (isTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return Response.json(payload, { status: emptyStatus });
   }
 
   const mailboxId = await getMailboxIdByAddress(db, mailbox);
   if (!mailboxId) {
     const payload = { success: true, found: false, mailbox, total: 0, email: null, note: '邮箱不存在' };
-    if (field === 'json') return Response.json(payload);
-    if (field || wantTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (isTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return Response.json(payload, { status: emptyStatus });
   }
 
   const access = await getMailboxAccess(db, request, options, { mailboxId });
-  if (!access.allowed) return errorResponse('Forbidden', 403);
+  if (!access.allowed) return latestError('Forbidden', 403, isTxt);
 
   // 查询最新一封（兼容旧库缺少 verification_code / preview 字段的情况）
   const queryLatest = async () => {
@@ -148,8 +185,7 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
 
   if (!row) {
     const payload = { success: true, found: false, mailbox, total, email: null, server_time: new Date().toISOString() };
-    if (field === 'json') return Response.json(payload);
-    if (field || wantTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+    if (isTxt) return new Response('', { status: emptyStatus, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     return Response.json(payload, { status: emptyStatus });
   }
 
@@ -196,7 +232,7 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
     ].join('\n');
     return new Response(txt, {
       status: 200,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+      headers: { ...latestHeaders(email), 'Content-Type': 'text/plain; charset=utf-8' }
     });
   }
 
@@ -209,7 +245,7 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
             : email.html;
     return new Response(String(text || ''), {
       status: 200,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+      headers: { ...latestHeaders(email), 'Content-Type': 'text/plain; charset=utf-8' }
     });
   }
 
@@ -228,7 +264,7 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
     server_time: new Date().toISOString()
   };
 
-  return Response.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json(payload, { headers: latestHeaders(email) });
 }
 
 export default { handleLatestApi };

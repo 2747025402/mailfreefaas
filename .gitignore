@@ -1,0 +1,19 @@
+# 依赖
+node_modules/
+
+# Wrangler 本地状态
+.wrangler/
+.dev.vars
+.dev.vars.*
+
+# 本地测试产物
+*.db
+*.db-journal
+*.db-wal
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

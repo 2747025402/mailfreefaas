@@ -66,8 +66,11 @@ export function isQueryTokenPath(method, path) {
   if (path === '/api/mailboxes' || path === '/api/mailbox/info') return isSafe;
   if (path === '/api/domains') return isSafe;
 
-  // 清理运维：状态查询 / 立即清理 / 清空
-  if (path === '/api/cleanup' || path === '/api/admin/cleanup') return true;
+  // 清理运维：
+  //   /api/cleanup  GET  = 只读状态，GET 也允许；
+  //   /api/cleanup  POST = 触发清理（写）；
+  //   /api/clear         = 删除（写）。
+  if (path === '/api/cleanup' || path === '/api/admin/cleanup') return isSafe || method === 'POST';
   if (path === '/api/clear') return true;
 
   return false;
@@ -92,21 +95,33 @@ export function resolveQueryTokenAuth(request, env) {
   if (!token) return { payload: null, error: null };
 
   const method = String(request.method || 'GET').toUpperCase();
-  if (!isQueryTokenPath(method, url.pathname)) {
+  const path = url.pathname;
+  if (!isQueryTokenPath(method, path)) {
     return { payload: null, error: 'path' };
   }
+
+  // 判定该请求是否「有副作用」：非安全方法，或 GET 清空/清理
+  const isWrite = !SAFE_METHODS.has(method)
+    || path === '/api/clear'
+    || (path === '/api/cleanup' || path === '/api/admin/cleanup') && method !== 'GET' && method !== 'HEAD';
 
   const rootToken = String(env?.JWT_TOKEN || env?.JWT_SECRET || '').trim();
   const readonlyToken = String(env?.LATEST_API_KEY || env?.API_READONLY_TOKEN || '').trim();
 
-  // 只读令牌：仅允许安全方法
+  // 只读令牌：一律不许有副作用。
+  // /api/clear 即使以 GET 调用也是删除操作，此处按「写」处理，直接拒绝。
   if (readonlyToken && timingSafeEqual(token, readonlyToken)) {
-    if (!SAFE_METHODS.has(method)) return { payload: null, error: 'readonly' };
+    if (isWrite) return { payload: null, error: 'readonly' };
     return { payload: { role: 'admin', username: '__root__', userId: 0, readonly: true }, error: null };
   }
 
   // 超管令牌
   if (rootToken && timingSafeEqual(token, rootToken)) {
+    // 超管令牌用 GET 触发清空时必须带 confirm=1，防止被爬虫 / 预取误触发
+    if (path === '/api/clear' && SAFE_METHODS.has(method)) {
+      const confirm = String(url.searchParams.get('confirm') || '');
+      if (confirm !== '1') return { payload: null, error: 'confirm' };
+    }
     return { payload: { role: 'admin', username: '__root__', userId: 0 }, error: null };
   }
 

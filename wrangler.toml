@@ -12,21 +12,18 @@ database_id = "07520fcf-07a9-4666-b5dc-d7ddf6ad6afb" # 你的database_id
 # 登录会话过期时间（单位：天，默认7天）
 # 环境变量
 [vars]
+# 只放非敏感配置。以下变量请用 `wrangler secret put` 或控制台 Secret 写入：
+#   ADMIN_PASSWORD / GUEST_PASSWORD / JWT_TOKEN / LATEST_API_KEY
+#   RESEND_API_KEY / SENDFLARE_API_KEY / CYBERPERSONS_API_KEY
+# 本地开发请复制 .dev.vars.example 为 .dev.vars 再填写（.dev.vars 已被 .gitignore 忽略）
 # FORWARD_RULES="[{"prefix":"vip","email":"a@example.com"},{"prefix":"*","email":"example@qq.com"}]"
 ADMIN_NAME="yangsong"
-ADMIN_PASSWORD="Ys252819."
-GUEST_PASSWORD="guest"
-JWT_TOKEN="dfvhluhdaslufhvdv"
-JWT_TOKENGUEST_PASSWORD="dfsfsfxzcv"
 SESSION_EXPIRE_DAYS="365"
 MAIL_DOMAIN="wrmaill.top"
-RESEND_API_KEY="RESEND发件密钥"
-SENDFLARE_API_KEY="SENDFLARE发件密钥"
-CYBERPERSONS_API_KEY="CYBERPERSONS发件密钥"
 
 # ---- 免请求头取信（GET /api/latest?mailbox=xxx&key=xxx）----
-# 只读令牌：只能 GET，不能删除/清空。留空则只能使用 JWT_TOKEN 走 URL。
-# LATEST_API_KEY="lsk_换成你自己的只读令牌"
+# 只读令牌：只能 GET，不能删除/清空。生产环境建议用 Secret 写入 LATEST_API_KEY。
+# LATEST_API_KEY 走 Secret；这里留空即可。
 # 定时清理：保留天数（<=0 关闭），AUTO_CLEAR_ALL=1 表示每轮全清
 MAIL_RETENTION_DAYS="7"
 AUTO_CLEAR_ALL="0"

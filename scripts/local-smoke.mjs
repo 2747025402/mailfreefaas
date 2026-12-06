@@ -151,6 +151,20 @@ async function main() {
     r.status === 200 && txtAll.includes('Subject: Your code is 654321') && txtAll.includes('Code: 654321'),
     JSON.stringify(txtAll.slice(0, 48)));
 
+  // 4c. 响应头直接带走验证码
+  r = await call(`/api/latest?mailbox=a@test.local&key=${LATEST_API_KEY}`);
+  const codeHdr = r.headers.get('X-Verification-Code');
+  const mbHdr = r.headers.get('X-Mailbox');
+  check('X-Verification-Code / X-Mailbox 响应头', codeHdr === '654321' && mbHdr === 'a@test.local',
+    `code=${codeHdr} mailbox=${mbHdr}`);
+
+  // 4d. TXT 模式下错误也保持纯文本
+  r = await call(`/api/latest?key=${LATEST_API_KEY}&format=txt`);
+  const errTxt = await r.text();
+  const errCt = r.headers.get('Content-Type') || '';
+  check('TXT 模式错误仍为 text/plain', r.status === 400 && errCt.includes('text/plain') && !errTxt.trim().startsWith('{'),
+    `status=${r.status} ct=${errCt}`);
+
   // 5. 带正文（R2 解析）
   r = await call(`/api/latest?mailbox=a@test.local&key=${LATEST_API_KEY}&body=1`);
   body = await json(r);
@@ -165,6 +179,14 @@ async function main() {
   // 7. 只读令牌不能删除
   r = await call(`/api/clear?mailbox=a@test.local&key=${LATEST_API_KEY}`, { method: 'POST' });
   check('只读令牌不能清空 → 403', r.status === 403, `status=${r.status} body=${JSON.stringify(await json(r))}`);
+
+  // 7b. 只读令牌用 GET 调 /api/clear 也必须被拒（否则等于删除后门）
+  r = await call(`/api/clear?mailbox=a@test.local&key=${LATEST_API_KEY}`);
+  check('只读令牌 GET 清空 → 403', r.status === 403, `status=${r.status}`);
+
+  // 7c. 超管令牌 GET 清空缺 confirm → 拒绝
+  r = await call(`/api/clear?all=1&key=${JWT_TOKEN}`);
+  check('超管令牌 GET 清空缺 confirm → 401/400', r.status === 401 || r.status === 400, `status=${r.status}`);
 
   // 8. 超管令牌 GET 状态
   r = await call(`/api/cleanup?key=${JWT_TOKEN}`);
@@ -189,7 +211,7 @@ async function main() {
 
   // 12. 清空全部但不带 confirm（GET）
   r = await call(`/api/clear?all=1&key=${JWT_TOKEN}`);
-  check('全站清空缺少 confirm → 400', r.status === 400, `status=${r.status}`);
+  check('全站清空缺少 confirm → 被拦截', r.status === 401 || r.status === 400, `status=${r.status}`);
 
   // 13. 定时任务入口
   insMsg.run(mb.id, 'x@y.com', 'a@test.local', '过期邮件', '999999', 'p', 'k1', daysAgoISO(20));

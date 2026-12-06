@@ -37,8 +37,24 @@ app.route('/', apiRoutes);
 // 静态资源路由（必须在最后）
 app.route('/', staticRoutes);
 
+/**
+ * 统一给响应的 Content-Type 补上 charset=utf-8。
+ * Workers 的 Response.json() 只写 application/json，中文在部分客户端会按 latin1 解码成乱码。
+ */
+async function withCharset(response) {
+  if (!(response instanceof Response)) return response;
+  const ct = response.headers.get('Content-Type') || '';
+  if (!ct.toLowerCase().startsWith('application/json')) return response;
+  if (ct.toLowerCase().includes('charset')) return response;
+  const headers = new Headers(response.headers);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 export default {
-  fetch: app.fetch,
+  async fetch(request, env, ctx) {
+    return withCharset(await app.fetch(request, env, ctx));
+  },
   async email(message, env, ctx) {
     return handleEmailEvent(message, env, ctx);
   },

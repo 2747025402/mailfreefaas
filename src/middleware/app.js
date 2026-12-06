@@ -13,10 +13,15 @@ export function authMiddleware() {
     const queryAuth = resolveQueryTokenAuth(c.req.raw, c.env);
     if (queryAuth.payload) { c.set('authPayload', queryAuth.payload); return next(); }
     if (queryAuth.error) {
-      const status = queryAuth.error === 'invalid' ? 401 : (queryAuth.error === 'readonly' ? 403 : 401);
+      const status = queryAuth.error === 'invalid' || queryAuth.error === 'confirm' ? 401
+        : (queryAuth.error === 'readonly' ? 403 : 401);
       const message = queryAuth.error === 'invalid'
         ? '无效的令牌'
-        : (queryAuth.error === 'readonly' ? '该令牌仅允许 GET 请求' : '该路径不允许使用 URL 令牌');
+        : queryAuth.error === 'readonly'
+          ? '该令牌仅供读取，不能执行删除或清空'
+          : queryAuth.error === 'confirm'
+            ? 'GET 清空需要 confirm=1 确认'
+            : '该路径不允许使用 URL 令牌';
       return c.json({ error: message, hint: '令牌放在 ?key= 之后，或改用 Authorization: Bearer' }, status);
     }
 
