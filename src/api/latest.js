@@ -13,7 +13,8 @@
 
 import { getMailboxIdByAddress } from '../db/index.js';
 import { getMailboxAccess, errorResponse, normalizeEmailAddress } from './helpers.js';
-import { parseEmailBody } from '../email/parser.js';
+import { parseEmailBody, extractVerificationCode } from '../email/parser.js';
+import { decodeMimeHeader } from '../utils/mimeHeader.js';
 
 const MAX_WAIT_SECONDS = 25;
 const POLL_INTERVAL_MS = 1200;
@@ -198,7 +199,8 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
     mailbox,
     from: row.sender || '',
     to: row.to_addrs || mailbox,
-    subject: row.subject || '',
+    // 历史数据（本次修复前入库）主题是 MIME 编码的，读取时统一解码
+    subject: decodeMimeHeader(row.subject || ''),
     code: row.verification_code || '',
     preview: row.preview || '',
     received_at: row.received_at || '',
@@ -215,6 +217,17 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
     if (!email.preview) {
       email.preview = String(body.text || body.html.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 120);
     }
+  }
+
+  // 历史邮件入库时没有提取到 verification_code（旧版关键词表缺「安全代码」等），
+  // 读取时用主题 + 预览 + 正文兜底再提取一次。
+  if (!email.code) {
+    try {
+      email.code = extractVerificationCode({
+        subject: email.subject,
+        text: email.text || email.preview || ''
+      }) || '';
+    } catch (_) { /* 提取失败不影响主流程 */ }
   }
 
   // 纯文本整封输出，一个 URL 直接阅读 / 喂给脚本

@@ -33,6 +33,18 @@ AUTO_CLEAR_ALL="0"
 crons = ["0 3 * * *"]
 
 
+# 保留 workers.dev 作为备用入口，方便自定义域名出问题时排查。
+# 注意：必须写在 [[routes]] 之前，否则会被 TOML 归入 routes 表导致解析失败。
+workers_dev = true
+
+# 自定义域名：必须写进配置，否则每次 deploy 会把已绑定的域名摘掉，
+# 只剩一条历史遗留的 DNS-only CNAME 指向第三方，导致 Cloudflare 返回
+# Error 1034 Edge IP Restricted（解析到的 IP 不属于本 zone）。
+[[routes]]
+pattern = "youxiang.wrmaill.top"
+custom_domain = true
+
+
 # 静态资源目录（Workers + Assets）
 [assets]
 directory = "public"

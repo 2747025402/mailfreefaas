@@ -9,6 +9,7 @@ import { forwardByLocalPart, forwardByMailboxConfig } from './forwarder.js';
 import { parseEmailBody, extractVerificationCode } from './parser.js';
 import { getForwardTarget } from '../db/mailboxes.js';
 import { invalidateSystemStatCache } from '../utils/cache.js';
+import { decodeMimeHeader } from '../utils/mimeHeader.js';
 
 export async function handleEmailEvent(message, env, ctx) {
   let DB;
@@ -23,7 +24,8 @@ export async function handleEmailEvent(message, env, ctx) {
     const headers = message.headers;
     const toHeader = headers.get('to') || headers.get('To') || '';
     const fromHeader = headers.get('from') || headers.get('From') || '';
-    const subject = headers.get('subject') || headers.get('Subject') || '(无主题)';
+    // 主题需要 RFC 2047 解码，否则中文主题会以 =?utf-8?b?...?= 原样入库
+    const subject = decodeMimeHeader(headers.get('subject') || headers.get('Subject') || '') || '(无主题)';
 
     let envelopeTo = '';
     try {

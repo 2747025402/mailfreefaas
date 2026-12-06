@@ -8,6 +8,17 @@ import { buildMockEmails, buildMockEmailDetail } from './mock.js';
 import { extractEmail } from '../utils/common.js';
 import { getMailboxIdByAddress } from '../db/index.js';
 import { parseEmailBody } from '../email/parser.js';
+import { decodeMimeHeader } from '../utils/mimeHeader.js';
+
+/**
+ * 批量解码邮件行的 subject（兼容修复前入库的 MIME 编码主题）。
+ * @param {Array<object>} rows - 数据库行
+ * @returns {Array<object>} 解码后的行
+ */
+function decodeSubjectRows(rows) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map(r => (r && r.subject ? { ...r, subject: decodeMimeHeader(r.subject) } : r));
+}
 
 // 邮箱登录模式只允许查看最近 24 小时内的邮件。
 function mailboxOnlyTimeFilter(enabled) {
@@ -66,7 +77,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
           ORDER BY received_at DESC
           LIMIT ?
         `).bind(mailboxId, ...filter.params, limit).all();
-        return Response.json(results || []);
+        return Response.json(decodeSubjectRows(results || []));
       } catch (_) {
         const { results } = await db.prepare(`
           SELECT id, sender, to_addrs, subject, received_at, is_read,
@@ -79,7 +90,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
           ORDER BY received_at DESC
           LIMIT ?
         `).bind(mailboxId, ...filter.params, limit).all();
-        return Response.json(results || []);
+        return Response.json(decodeSubjectRows(results || []));
       }
     } catch (e) {
       console.error('查询邮件失败:', e);
@@ -108,13 +119,13 @@ export async function handleEmailsApi(request, db, url, path, options) {
           SELECT id, sender, to_addrs, subject, verification_code, preview, r2_bucket, r2_object_key, received_at, is_read
           FROM messages WHERE id IN (${placeholders})${filter.sql}
         `).bind(...ids, ...filter.params).all();
-        return Response.json(results || []);
+        return Response.json(decodeSubjectRows(results || []));
       } catch (_) {
         const { results } = await db.prepare(`
           SELECT id, sender, to_addrs, subject, content, html_content, received_at, is_read
           FROM messages WHERE id IN (${placeholders})${filter.sql}
         `).bind(...ids, ...filter.params).all();
-        return Response.json(results || []);
+        return Response.json(decodeSubjectRows(results || []));
       }
     } catch (_) {
       return errorResponse('批量查询失败', 500);
@@ -206,6 +217,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
 
       return Response.json({
         ...row,
+        subject: decodeMimeHeader(row.subject || ''),
         content,
         html_content,
         download: row.r2_object_key ? `/api/email/${emailId}/download` : ''
@@ -217,7 +229,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
       `).bind(emailId).all();
       if (!results || !results.length) return errorResponse('未找到邮件', 404);
       await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ?').bind(emailId).run();
-      return Response.json(results[0]);
+      return Response.json(decodeSubjectRows(results)[0]);
     }
   }
 

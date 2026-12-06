@@ -90,9 +90,12 @@ curl -H "X-Admin-Token: <JWT_TOKEN>" https://your.domain/api/domains
 
 | 方法 | 路径 |
 |------|------|
-| GET | `/api/latest`、`/api/emails`、`/api/email/:id`、`/api/email/:id/download`、`/api/mailboxes`、`/api/mailbox/info`、`/api/domains`、`/api/cleanup` |
+| GET | `/api/latest`、`/api/emails`、`/api/mailbox/info`、`/api/mailboxes`、`/api/domains`、`/api/cleanup` |
 | POST | `/api/cleanup`、`/api/admin/cleanup` |
 | POST/DELETE | `/api/emails`（清空单邮箱）、`/api/clear` |
+| GET/DELETE | `/api/email/:id`（详情）、`/api/email/:id/download`（下载 EML） |
+
+> `/api/email/*` 前缀对所有方法开放给 URL 令牌，但**只读令牌仍受方法限制**：`DELETE /api/email/:id` 会被 403。
 
 **示例：**
 
@@ -953,14 +956,14 @@ curl "https://your.domain/api/latest?mailbox=a@your.domain&key=<LATEST_API_KEY>&
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `mailbox` | string | 是 | 邮箱地址。别名：`address`、`email`、`to`（四者任选其一） |
-| `key` / `token` / `api_key` | string | 是 | 令牌；`LATEST_API_KEY`（只读）或 `JWT_TOKEN`（超管）。也可用 `Authorization` 头 |
-| `format` | string | 否 | 响应格式：`json`（默认）/ `txt`（纯文本整封）。别名 `type` |
-| `field` | string | 否 | 只返回单个字段：`code` / `subject` / `preview` / `text` / `html`；`json` 表示仍返回 JSON |
+| `key` / `token` / `api_key` / `apikey` / `access_key` | string | 是 | 令牌；`LATEST_API_KEY`（只读）或 `JWT_TOKEN`（超管）。也可用 `Authorization: Bearer` 或 `X-Admin-Token` 头 |
+| `format` / `type` | string | 否 | 响应格式：`json`（默认）/ `txt`（纯文本整封）。`txt` 的等价别名：`text`、`plain`、`raw` |
+| `field` / `output` | string | 否 | 只返回单个字段：`code` / `subject` / `preview` / `text` / `html`；`json` 表示仍返回 JSON |
 | `body` | 0/1 | 否 | `1` 时从 R2 解析原始 EML，返回 `text` / `html` 正文 |
 | `mark_read` | 0/1 | 否 | `1` 时把这封标记为已读；默认**不**标记（轮询不会吃掉未读状态） |
-| `since_id` | number | 否 | 只返回 `id > since_id` 的邮件；没有更新的邮件时返回 `found: false` |
-| `wait` | number | 否 | 长轮询秒数，0–25。没有新邮件时挂起等待，有新邮件立即返回（默认 0） |
-| `empty` | number | 否 | `404` 表示没有邮件时返回 HTTP 404（默认 200 + `found:false`） |
+| `since_id` | number | 否 | 只返回 `id > since_id` 的邮件；没有更新的邮件时返回 `found: false`。与 `wait` 配合即为长轮询 |
+| `wait` | number | 否 | 长轮询秒数，0–25（代码常量 `MAX_WAIT_SECONDS = 25`，超出会被截断）。没有新邮件时每 1.2 秒查一次直到超时。**注意：`wait>0` 时响应可能延迟最长 25 秒**，客户端超时需大于此值 |
+| `empty` | number | 否 | `404` 表示没有邮件时返回 HTTP 404（默认 200 + `found:false`）。仅接受 `404` 这一个值，其它值一律按 200 处理 |
 
 > `format=txt` 与 `field=xxx` 会强制读取 R2 正文；`field` 优先于 `format`（两者同时给时按 `field` 输出）。
 
@@ -1117,7 +1120,7 @@ curl "https://your.domain/api/latest?mailbox=a@your.domain&key=你的只读令�
 | 参数 | 位置 | 说明 |
 |------|------|------|
 | `mailbox` / `address` | Query | 只清这个邮箱（权限同收信：本人或管理员） |
-| `all=1` | Query | 清空**全站所有邮箱**（仅严格管理员） |
+| `all=1` / `scope=1` | Query | 清空**全站所有邮箱**（仅严格管理员）。`scope` 是 `all` 的别名 |
 | `confirm=1` | Query | 全站清空且用 `GET` 调用时必须带，防止链接被误抓 |
 | `days` | Query | 只清早于 N 天的邮件，配合 `mailbox` 或 `all=1` 使用 |
 | `limit` | Query | 单次最多处理条数（1000–20000，默认 5000） |
