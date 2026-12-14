@@ -147,8 +147,12 @@ export async function verifyMailboxLogin(emailAddress, password, DB) {
         } catch (_) { /* 迁移失败不影响登录 */ }
       }
 
-      await DB.prepare('UPDATE mailboxes SET last_accessed_at = CURRENT_TIMESTAMP WHERE id = ?')
-        .bind(mailbox.id).run();
+      // last_accessed_at 属于审计字段，全项目没有读取点。
+      // 这里改为尽力而为：写入失败（例如 D1 写入额度耗尽）绝不能让登录失败。
+      try {
+        await DB.prepare('UPDATE mailboxes SET last_accessed_at = CURRENT_TIMESTAMP WHERE id = ?')
+          .bind(mailbox.id).run();
+      } catch (_) { /* 审计字段，失败忽略 */ }
 
       return {
         id: mailbox.id,
