@@ -25,9 +25,9 @@ export async function getOrCreateMailboxId(db, address) {
   // 先检查缓存
   const cachedId = await getCachedMailboxId(db, normalized);
   if (cachedId) {
-    // 更新访问时间（使用后台任务，不阻塞主流程）
-    db.prepare('UPDATE mailboxes SET last_accessed_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .bind(cachedId).run().catch(() => {});
+    // 不再每次访问都写 last_accessed_at。
+    // D1 按写入行数计费，收信/读信高频时这条 UPDATE 纯属额度浪费
+    // （每次命中缓存都写一行，一天能吃掉数万行写入额度）。
     return cachedId;
   }
   
@@ -46,7 +46,7 @@ export async function getOrCreateMailboxId(db, address) {
   if (existing.results && existing.results.length > 0) {
     const id = existing.results[0].id;
     updateMailboxIdCache(normalized, id);
-    await db.prepare('UPDATE mailboxes SET last_accessed_at = CURRENT_TIMESTAMP WHERE id = ?').bind(id).run();
+    // last_accessed_at 全项目没有任何读取点，这里不再写，省下每次缓存未命中的一行写入额度
     return id;
   }
   
