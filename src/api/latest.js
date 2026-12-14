@@ -191,7 +191,8 @@ export async function handleLatestApi(request, db, url, path, options = {}) {
   }
 
   if (markRead) {
-    try { await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ?').bind(row.id).run(); } catch (_) { }
+    // AND is_read = 0：已读邮件不再产生写入，避免轮询把 D1 写入额度打满
+    try { await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ? AND is_read = 0').bind(row.id).run(); } catch (_) { }
   }
 
   const email = {
