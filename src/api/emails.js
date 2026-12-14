@@ -11,6 +11,34 @@ import { parseEmailBody } from '../email/parser.js';
 import { decodeMimeHeader } from '../utils/mimeHeader.js';
 
 /**
+ * 把邮件标记为已读。
+ * 两点优化：
+ *   1. 加 `AND is_read = 0`：已读的邮件不再产生写入。D1 按「写入行数」计费，
+ *      重复 UPDATE 同一行也会算一次写，高频轮询下这是纯粹的额度浪费。
+ *   2. 整体 try/catch：写入失败（例如 D1 每日写入额度耗尽）时不能影响读邮件本身。
+ * @param {object} db - D1 连接
+ * @param {number|string} emailId - 邮件 ID
+ */
+async function markEmailRead(db, emailId) {
+  try {
+    await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ? AND is_read = 0')
+      .bind(emailId).run();
+  } catch (err) {
+    console.error('标记已读失败（不影响读取）:', err?.message || err);
+  }
+}
+
+/**
+ * 判断是否为 D1 写入额度耗尽类错误。
+ * @param {Error|string} err - 错误对象
+ * @returns {boolean}
+ */
+function isD1QuotaError(err) {
+  const msg = String(err?.message || err || '');
+  return /exceeded D1's free tier|daily row write limit|row write limit/i.test(msg);
+}
+
+/**
  * 批量解码邮件行的 subject（兼容修复前入库的 MIME 编码主题）。
  * @param {Array<object>} rows - 数据库行
  * @returns {Array<object>} 解码后的行
@@ -160,6 +188,12 @@ export async function handleEmailsApi(request, db, url, path, options) {
       return Response.json({ success: true, deletedCount });
     } catch (e) {
       console.error('清空邮件失败:', e);
+      if (isD1QuotaError(e)) {
+        return errorResponse(
+          'D1 每日写入额度已用完（免费版 10 万行/天），清空操作将在 UTC 午夜（北京时间次日 08:00）恢复。',
+          503
+        );
+      }
       return errorResponse('清空邮件失败', 500);
     }
   }
@@ -202,7 +236,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
       `).bind(emailId, ...filter.params).all();
       if (!results || results.length === 0) return errorResponse('未找到邮件', 404);
 
-      await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ?').bind(emailId).run();
+      await markEmailRead(db, emailId);
       const row = results[0];
       let { content, html_content } = await loadEmailBodyFromR2(r2, row.r2_object_key);
 
@@ -228,7 +262,7 @@ export async function handleEmailsApi(request, db, url, path, options) {
         FROM messages WHERE id = ?
       `).bind(emailId).all();
       if (!results || !results.length) return errorResponse('未找到邮件', 404);
-      await db.prepare('UPDATE messages SET is_read = 1 WHERE id = ?').bind(emailId).run();
+      await markEmailRead(db, emailId);
       return Response.json(decodeSubjectRows(results)[0]);
     }
   }
@@ -260,6 +294,13 @@ export async function handleEmailsApi(request, db, url, path, options) {
       });
     } catch (e) {
       console.error('删除邮件失败:', e);
+      // D1 免费版每日写入额度耗尽时，任何写操作都会失败；给出可读提示而不是裸 500
+      if (isD1QuotaError(e)) {
+        return errorResponse(
+          'D1 每日写入额度已用完（免费版 10 万行/天），删除等写操作将在 UTC 午夜（北京时间次日 08:00）恢复。如需立即恢复请升级 D1 套餐。',
+          503
+        );
+      }
       return errorResponse('删除邮件时发生错误: ' + e.message, 500);
     }
   }
